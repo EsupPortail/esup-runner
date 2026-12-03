@@ -1,6 +1,7 @@
 """Exercise the native installer without packages, root actions, or network access."""
 
 import os
+import pty
 import shlex
 import subprocess
 from pathlib import Path
@@ -11,7 +12,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = REPOSITORY_ROOT / "install-stack.sh"
 
 
-def run_shell(tmp_path, body, *args, extra_env=None):
+def run_shell(tmp_path, body, *args, extra_env=None, stdin=None):
     """Source installer functions and restrict every fixture path to a temporary tree."""
     environment = os.environ.copy()
     environment.update(
@@ -22,6 +23,7 @@ def run_shell(tmp_path, body, *args, extra_env=None):
     environment.update(extra_env or {})
     return subprocess.run(
         ["bash", "-c", 'source "$1"\nshift\n' + body, "installer-test", str(INSTALLER), *args],
+        stdin=stdin,
         capture_output=True,
         text=True,
         env=environment,
@@ -276,6 +278,30 @@ def test_remote_runner_receives_endpoint_and_selected_cpu_profile(tmp_path, chec
     assert "--with-transcription" in configure
     assert any(line.startswith("component runner make sync-transcription-cpu ") for line in lines)
     assert not (checkout / "manager/.env").exists()
+
+
+@pytest.mark.parametrize(
+    "answers,transcription,live",
+    [(b"y\nn\n", True, False), (b"\ny\n", False, True)],
+)
+def test_guided_runner_install_applies_optional_features(
+    tmp_path, checkout, answers, transcription, live
+):
+    master_fd, terminal_fd = pty.openpty()
+    with (
+        os.fdopen(master_fd, "wb", buffering=0) as master,
+        os.fdopen(terminal_fd, "rb") as terminal,
+    ):
+        master.write(b"runner\nhttp://manager.internal:8081\nrunner.internal\n" + answers)
+        result = run_shell(tmp_path, MOCK_HOST, stdin=terminal)
+
+    assert result.returncode == 0, result.stderr
+    configure = next(line for line in trace_lines(tmp_path) if line.startswith("helper configure "))
+    assert "--component runner" in configure
+    assert "--manager-url http://manager.internal:8081" in configure
+    assert "--runner-host runner.internal" in configure
+    assert ("--with-transcription" in configure) is transcription
+    assert ("--with-live" in configure) is live
 
 
 def test_failure_then_rerun_keeps_credentials_units_and_active_services(tmp_path, checkout):

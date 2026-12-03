@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fix an `answer: unbound variable` error when answering the CPU transcription
+  or Live prompts in `install-stack.sh`.
 - Validate each selected component with `check_config.py` before any restart
   in `update-stack.sh`. A failed check blocks all restarts and is reported in
   the update log and configured email. After fixing the errors, rerun with

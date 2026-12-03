@@ -116,9 +116,9 @@ parse_args() {
 
 prompt_value() {
   # Read one guided input and use its default when the answer is empty.
-  local variable="$1" question="$2" fallback="$3" answer
-  read -r -p "$question [$fallback]: " answer
-  printf -v "$variable" '%s' "${answer:-$fallback}"
+  local variable="$1" question="$2" fallback="$3" prompt_input
+  read -r -p "$question [$fallback]: " prompt_input
+  printf -v "$variable" '%s' "${prompt_input:-$fallback}"
 }
 
 choose_options() {

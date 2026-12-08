@@ -12,6 +12,7 @@ from urllib.parse import unquote, urlparse
 
 from app.core.config import config
 from app.core.encoding_diagnostics import read_encoding_warnings
+from app.core.state import get_task_status
 from app.managers.storage_manager import storage_manager
 from app.models.models import TaskRequest
 from app.services.task_results import resolve_task_workspace
@@ -29,6 +30,12 @@ def _safe_source_filename(source_name: str) -> str:
     output names derived from ordinary filenames do not change.
     """
     return _COMMAND_UNSAFE_FILENAME_CHARACTERS.sub("_", source_name)
+
+
+def _execution_arguments(task_id: str) -> list[str]:
+    """Pass the active Runner execution identity to the encoding process."""
+    execution_id = (get_task_status(task_id) or {}).get("execution_id")
+    return [f"--execution-id={execution_id}"] if execution_id else []
 
 
 class VideoEncodingHandler(BaseTaskHandler):
@@ -144,6 +151,7 @@ class VideoEncodingHandler(BaseTaskHandler):
                 input_file=filename,
                 work_dir=work_dir,
             )
+            args.extend(_execution_arguments(task_id))
 
             self.logger.info(f"Run external script: {script_path} with args: {args}")
 

@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Recover completed Encoding tasks when their encoding process finishes after
+  a Runner restart.
 - Fix an `answer: unbound variable` error when answering the CPU transcription
   or Live prompts in `install-stack.sh`.
 - Generate video outputs for Motion JPEG (MJPEG) sources, including AVI files,

@@ -7,7 +7,12 @@ Keeps entrypoint startup minimal by moving wiring concerns into one place.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import cast
+
+from app.core.encoding_diagnostics import read_encoding_warnings
+from app.services.result_manifest import collect_manifest_output_files
+from app.services.task_monitor import write_result_document
 
 from . import main_orchestration_utils, runtime_flow_utils
 from .runtime_args_utils import parse_args
@@ -24,15 +29,36 @@ def build_main_flow_context() -> main_orchestration_utils.MainFlowContext:
     )
 
 
+def _record_completed_encoding(workspace: Path, output_dir: Path, execution_id: str) -> None:
+    """Persist successful results before the subprocess exits so recovery can use them."""
+    write_result_document(
+        output_dir / "task_metadata.json",
+        {
+            "task_id": workspace.name,
+            "task_type": "encoding",
+            "execution_id": execution_id,
+            "results": {"success": True, "warnings": read_encoding_warnings(output_dir)},
+            "output_files": collect_manifest_output_files(
+                output_dir, ignored_names={"task_metadata.json"}
+            ),
+        },
+    )
+
+
 def main() -> int:
-    """Run the encoding script end to end and return an exit code."""
-    return cast(
+    """Run encoding and record successful Runner executions before returning."""
+    args = parse_args()
+    exit_code = cast(
         int,
         main_orchestration_utils.run_main_flow(
-            parse_args(),
+            args,
             context=build_main_flow_context(),
         ),
     )
+    if exit_code == 0 and args.execution_id:
+        workspace = Path(args.base_dir)
+        _record_completed_encoding(workspace, workspace / args.work_dir, args.execution_id)
+    return exit_code
 
 
 if __name__ == "__main__":

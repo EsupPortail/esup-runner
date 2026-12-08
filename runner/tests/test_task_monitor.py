@@ -17,6 +17,7 @@ from app.core.config import Config
 from app.models.models import TaskRequest
 from app.services import manager_service, task_monitor
 from app.services.task_dispatcher import TaskDispatcher
+from app.task_handlers.encoding.core import main_runtime_utils as encoding_runtime
 from app.task_handlers.encoding.encoding_handler import VideoEncodingHandler
 
 _NOTIFY_COMPLETION = runtime.notify_completion
@@ -357,6 +358,72 @@ async def test_new_startup_recovery_rejects_previous_attempt_outputs(tmp_path):
     payload = running_task()
     outputs(tmp_path, execution_id="old-attempt")
     assert await runtime._reconcile_recovered_task("task-1", payload) == "failed"
+
+
+@pytest.mark.asyncio
+async def test_encoding_process_can_publish_success_after_runner_restart(
+    monkeypatch, tmp_path, isolate_monitor
+):
+    """Recover a successful script when the original handler never packaged its results."""
+    task_id = "task-1"
+    running_task(process_pid=123, process_start_ticks=100)
+    handler = VideoEncodingHandler()
+    request = TaskRequest(
+        task_id=task_id,
+        etab_name="test",
+        app_name="test",
+        task_type="encoding",
+        source_url="https://example.org/source.mp4",
+        notify_url="https://example.org/notify",
+    )
+    monkeypatch.setattr(handler, "download_source_file", lambda **_kwargs: {"success": True})
+    monkeypatch.setattr(runtime, "_RECOVERY_MONITORS", {})
+    monkeypatch.setattr(runtime, "_RECOVERY_MONITOR_INTERVAL_SECONDS", 0)
+    monkeypatch.setattr(runtime, "_is_process_alive", lambda _pid: True)
+    monkeypatch.setattr(task_monitor, "read_process_identity", lambda _pid: ("S", 100))
+    script_command = []
+
+    def launch_script(script_path, args, **_kwargs):
+        script_command.extend([str(script_path), *args])
+        raise SystemExit("Runner stopped while the script was running")
+
+    monkeypatch.setattr(handler, "run_external_script_for_task", launch_script)
+    with pytest.raises(SystemExit, match="Runner stopped"):
+        handler.execute_task(task_id, request)
+
+    state.reload_task_statuses_from_disk()
+    await runtime.recover_running_tasks_after_restart()
+    assert state.get_task_status(task_id)["status"] == "running"
+    assert state.is_available() is False
+
+    workspace = tmp_path / task_id
+    output_dir = workspace / "output"
+    warning = "Encoding incomplete: short output"
+
+    def finish_encoding(_args, *, context):
+        (output_dir / "result.mp4").write_bytes(b"encoded media")
+        (output_dir / "info_video.json").write_text(json.dumps({"warnings": [warning]}))
+        (output_dir / "encoding.log").write_text("- End of encoding\n")
+        return 0
+
+    try:
+        monkeypatch.setattr(sys, "argv", script_command)
+        monkeypatch.setattr(
+            encoding_runtime.main_orchestration_utils, "run_main_flow", finish_encoding
+        )
+        assert encoding_runtime.main() == 0
+        monkeypatch.setattr(runtime, "_is_process_alive", lambda _pid: False)
+        await runtime._RECOVERY_MONITORS[task_id]
+    finally:
+        await runtime.stop_recovery_monitors()
+
+    assert state.get_task_status(task_id)["status"] == "completed"
+    assert state.get_task_status(task_id)["warnings"] == [warning]
+    assert state.is_available() is True
+    assert isolate_monitor == [(task_id, "completed", None)]
+    manifest = json.loads((workspace / "manifest.json").read_text())
+    assert manifest["execution_id"] == "current-attempt"
+    assert set(manifest["files"]) == {"result.mp4", "info_video.json", "encoding.log"}
 
 
 @pytest.mark.asyncio

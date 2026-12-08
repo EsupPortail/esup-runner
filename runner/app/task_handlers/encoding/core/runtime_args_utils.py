@@ -15,6 +15,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-dir", required=True, help="Base directory for input files")
     parser.add_argument("--input-file", required=True, help="Name of input file to encode")
     parser.add_argument("--work-dir", required=True, help="Work directory for output files")
+    parser.add_argument("--execution-id", help=argparse.SUPPRESS)
     parser.add_argument("--debug", required=False, help="Run script in debug mode")
     parser.add_argument(
         "--hwaccel-device", required=False, help="HWACCEL_DEVICE parameter for GPU encoding (Ex: 0)"

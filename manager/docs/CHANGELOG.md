@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+
+## [1.12.2] - 2026-12-09
+
 ### Added
 
 - Add `update-stack.sh --skip-email-when-up-to-date` to suppress email after a

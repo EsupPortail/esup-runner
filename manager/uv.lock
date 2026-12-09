@@ -532,7 +532,7 @@ wheels = [
 
 [[package]]
 name = "esup-runner-manager"
-version = "1.12.1"
+version = "1.12.2"
 source = { editable = "." }
 dependencies = [
     { name = "bcrypt" },

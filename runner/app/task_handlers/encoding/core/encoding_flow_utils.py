@@ -198,6 +198,7 @@ def launch_encode_video(
     encode_with_gpu_fn,
     encode_without_gpu_fn,
     encode_log_fn,
+    mp4_only: bool = False,
 ) -> tuple[bool, bool]:
     """Launch video encoding depending on codec + runtime capabilities."""
     codec = info_video.get("codec", "")
@@ -206,6 +207,7 @@ def launch_encode_video(
     should_encode_mp4 = bool(mp4_renditions)
     gpu_decode_warning = _gpu_decode_warning(info_video)
 
+    encode_video_fn = encode_without_gpu_fn
     if encoding_type.upper() == "GPU" and codec in list_codec:
         if gpu_decode_warning:
             encode_log_fn(gpu_decode_warning)
@@ -216,20 +218,11 @@ def launch_encode_video(
                 "(Typical fix: update NVIDIA driver to match the FFmpeg NVENC API requirement)\n"
                 + nvenc_details
             )
-            encode_m3u8 = encode_without_gpu_fn("m3u8", codec, height, file)
-            encode_mp4 = (
-                encode_without_gpu_fn("mp4", codec, height, file) if should_encode_mp4 else True
-            )
         else:
-            encode_m3u8 = encode_with_gpu_fn("m3u8", codec, height, file)
-            encode_mp4 = (
-                encode_with_gpu_fn("mp4", codec, height, file) if should_encode_mp4 else True
-            )
-    else:
-        encode_m3u8 = encode_without_gpu_fn("m3u8", codec, height, file)
-        encode_mp4 = (
-            encode_without_gpu_fn("mp4", codec, height, file) if should_encode_mp4 else True
-        )
+            encode_video_fn = encode_with_gpu_fn
+
+    encode_m3u8 = mp4_only or encode_video_fn("m3u8", codec, height, file)
+    encode_mp4 = encode_video_fn("mp4", codec, height, file) if should_encode_mp4 else not mp4_only
 
     if not should_encode_mp4:
         encode_log_fn(
@@ -290,16 +283,22 @@ def launch_encode(
     add_info_video_fn,
     encode_log_fn,
     validate_video_outputs_fn=None,
+    mp4_only: bool = False,
 ) -> bool:
     """Orchestrate end-to-end encoding jobs."""
     msg = "--> launch_encode\n"
+    has_video = info_video.get("has_stream_video", False)
 
     encode_m3u8 = encode_mp4 = video_outputs_valid = True
-    if info_video.get("has_stream_video", False):
+    if has_video:
         encode_m3u8, encode_mp4 = launch_encode_video_fn(info_video, file)
         if encode_m3u8 and encode_mp4 and validate_video_outputs_fn is not None:
             video_outputs_valid, validation_msg = validate_video_outputs_fn(info_video, file)
             msg += validation_msg
+
+    if mp4_only:
+        encode_log_fn(msg)
+        return bool(has_video and encode_mp4 and video_outputs_valid)
 
     encode_thumbnail = True
     if info_video.get("has_stream_thumbnail", False):
@@ -313,7 +312,7 @@ def launch_encode(
                 msg += f"error thumbnail {i}\n"
 
     encode_overview = True
-    if info_video.get("has_stream_video", False):
+    if has_video:
         duration = info_video.get("duration", 0)
         overview_success, overview_msg = generate_overview_fn(file, duration)
         msg += overview_msg

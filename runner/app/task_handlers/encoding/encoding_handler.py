@@ -4,6 +4,7 @@ Video encoding task handler using FFmpeg.
 Handles various video encoding tasks through specialized scripts.
 """
 
+import json
 import re
 import signal
 from pathlib import Path
@@ -49,6 +50,7 @@ class VideoEncodingHandler(BaseTaskHandler):
     task_type = "encoding"
     possible_params = {
         "rendition",
+        "mp4_only",
         "cut",
         "dressing",
         "video_id",
@@ -270,8 +272,17 @@ class VideoEncodingHandler(BaseTaskHandler):
             # CUDA_PATH parameter for GPU encoding (Ex: /usr/local/cuda-13.2)
             args.extend(["--cuda-path", str(config.GPU_CUDA_PATH)])
 
+        mp4_only = parameters.get("mp4_only") is True
+        if mp4_only:
+            args.append("--mp4-only")
+
         if "rendition" in parameters:
-            args.extend(["--rendition", str(parameters["rendition"])])
+            rendition = parameters["rendition"]
+            if mp4_only:
+                value = json.dumps(rendition) if isinstance(rendition, dict) else str(rendition)
+                args.append(f"--rendition={value}")
+            else:
+                args.extend(["--rendition", str(rendition)])
 
         if "cut" in parameters:
             args.extend(["--cut", str(parameters["cut"])])

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Add an [MP4-only mode](TYPE_ENCODING.md#mp4_only) for Encoding tasks that
+  generates a single MP4 rendition using the 1080p profile by default.
 
 ## [1.12.2] - 2026-12-09
 

@@ -2,14 +2,13 @@
 
 This page documents the **`encoding`** runner task type: what it does and which **JSON parameters** the Manager must send.
 
-> Important: in this runner implementation, `TaskRequest.parameters` values are converted to CLI arguments using `str(…)` and then parsed with `json.loads(…)` inside the encoding script.
->
-> That means nested parameters such as `cut`, `rendition`, `dressing` **must be provided as JSON strings** (not as nested JSON objects), otherwise they may be serialized with single quotes and fail JSON parsing.
+> Send `cut`, `rendition`, and `dressing` as JSON strings. MP4-only mode also accepts `rendition` as a JSON object.
 
 ## Quick navigation
 - [What it does](#what-it-does)
 - [Input](#input)
 - [Manager parameters](#manager-parameters-json-strings)
+  - [mp4_only](#mp4_only)
   - [rendition](#rendition)
   - [cut](#cut)
   - [dressing](#dressing)
@@ -46,6 +45,12 @@ All parameters are optional.
 
 `rendition`, `cut`, and `dressing` are JSON strings.
 `video_id`, `video_slug`, and `video_title` are plain scalar values (typically strings).
+
+### `mp4_only`
+
+Set `"mp4_only": true` in `parameters` to generate one MP4 without HLS, audio derivatives, thumbnails, or overview files. The source must have a video stream. Metadata and logs are still written. The default is `false`.
+
+Provide a single valid `rendition` with `encode_mp4` set to `true`, as a JSON object or a JSON string. If `rendition` is missing, invalid, or contains multiple entries, the Runner uses the 1080p profile (`1920x1080`, `3000k` video, `192k` audio). Scaling preserves the source aspect ratio.
 
 ### `rendition`
 Rendition configuration used to define the output ladder (resolution + bitrates) and whether MP4 is produced for each rendition.
@@ -218,7 +223,7 @@ The runner converts `parameters[…]` to CLI args with `str(…)`, and the encod
 
 If you send `parameters.cut` as an object, it may become a Python-style string with single quotes (invalid JSON) and will fail parsing.
 
-Recommended: send `cut`, `rendition`, and `dressing` as **JSON strings**.
+Send `cut`, `rendition`, and `dressing` as **JSON strings**. When `mp4_only` is `true`, `rendition` also accepts a JSON object.
 
 `video_id`, `video_slug`, and `video_title` should remain plain values (no nested JSON needed).
 

@@ -38,6 +38,7 @@ _DEBUG = True
 _VIDEOS_DIR = "/tmp/esup-runner/task01"
 _VIDEOS_OUTPUT_DIR = "/tmp/esup-runner/task01/output"
 _ENCODING_TYPE = "CPU"
+_MP4_ONLY = False
 _HWACCEL_DEVICE = 0
 
 # Video renditions encoding configuration (which formats to encode)
@@ -1155,6 +1156,7 @@ def launch_encode_video(info_video: dict, file: str) -> tuple[bool, bool]:
         encode_with_gpu_fn=encode_with_gpu,
         encode_without_gpu_fn=encode_without_gpu,
         encode_log_fn=encode_log,
+        mp4_only=_MP4_ONLY,
     )
 
 
@@ -1169,7 +1171,8 @@ def _video_output_validation_targets(info_video: dict, file: str) -> list[tuple[
     source_height = int(info_video.get("height") or 0)
     targets: list[tuple[str, str]] = []
 
-    for output_format in ("m3u8", "mp4"):
+    output_formats = ("mp4",) if _MP4_ONLY else ("m3u8", "mp4")
+    for output_format in output_formats:
         entries = _build_video_metadata_entries(
             output_format=output_format,
             source_height=source_height,
@@ -1242,6 +1245,7 @@ def launch_encode(info_video: dict, file: str) -> bool:
         add_info_video_fn=add_info_video,
         encode_log_fn=encode_log,
         validate_video_outputs_fn=validate_video_outputs,
+        mp4_only=_MP4_ONLY,
     )
 
 
@@ -1271,18 +1275,27 @@ def add_info_video(key: str, value, append: bool = False):
 
 
 def _parse_rendition_config(args, msg: str) -> str:
-    """Parse and apply rendition configuration from CLI arguments."""
+    """Parse CLI renditions, defaulting to a single 1080p profile in MP4-only mode."""
     global _RENDITION_CONFIG
+    if _MP4_ONLY:
+        _RENDITION_CONFIG = {"1080": {**_DEFAULT_RENDITION_CONFIG["1080"], "encode_mp4": True}}
     if args.rendition:
         try:
             rendition_override = json.loads(args.rendition)
-            merged_rendition_config = _merge_rendition_config(rendition_override)
-            _RENDITION_CONFIG = _validate_and_normalize_rendition_config(merged_rendition_config)
+            if not _MP4_ONLY:
+                rendition_override = _merge_rendition_config(rendition_override)
+            normalized = _validate_and_normalize_rendition_config(rendition_override)
+            if _MP4_ONLY and (
+                len(rendition_override) != 1 or not next(iter(normalized.values()))["encode_mp4"]
+            ):
+                raise ValueError("MP4-only encoding requires one rendition with encode_mp4=true")
+            _RENDITION_CONFIG = normalized
             msg += f"Rendition configuration updated: {json.dumps(_RENDITION_CONFIG, indent=2)}\n"
         except (json.JSONDecodeError, TypeError, ValueError) as e:
             msg += f"Warning: Failed to parse rendition parameter: {e}\n"
             msg += "Using default rendition configuration\n"
-            _RENDITION_CONFIG = copy.deepcopy(_DEFAULT_RENDITION_CONFIG)
+            if not _MP4_ONLY:
+                _RENDITION_CONFIG = copy.deepcopy(_DEFAULT_RENDITION_CONFIG)
     return msg
 
 
@@ -1376,9 +1389,11 @@ def _apply_cli_config(args) -> str:
     """Apply CLI options to the script's global runtime configuration."""
     msg = ""
     global _DEBUG, _VIDEOS_DIR, _VIDEOS_OUTPUT_DIR, _ENCODING_TYPE, _HWACCEL_DEVICE
-    global _SOURCE_VIDEO_FPS, _AUDIO_STREAM_MAP
+    global _SOURCE_VIDEO_FPS, _AUDIO_STREAM_MAP, _MP4_ONLY, _RENDITION_CONFIG
     _DEBUG = args.debug and args.debug.lower() == "true"
     _ENCODING_TYPE = args.encoding_type
+    _MP4_ONLY = getattr(args, "mp4_only", False) is True
+    _RENDITION_CONFIG = copy.deepcopy(_DEFAULT_RENDITION_CONFIG)
     _SOURCE_VIDEO_FPS = 0.0
     _AUDIO_STREAM_MAP = _FALLBACK_AUDIO_STREAM_MAP
     _VIDEOS_DIR = args.base_dir or "/tmp/esup-runner/task01"
@@ -1468,7 +1483,7 @@ def _compute_working_duration(info_video: dict) -> tuple[float, str]:
 
 
 def _validate_source_media_info(info_video: dict) -> None:
-    """Validate that probed media metadata describes a readable source file."""
+    """Require readable media streams and a video stream in MP4-only mode."""
     if isinstance(info_video, dict):
         probe_error = str(info_video.get(media_probe_utils.PROBE_ERROR_KEY) or "").strip()
         if probe_error:
@@ -1488,6 +1503,8 @@ def _validate_source_media_info(info_video: dict) -> None:
             "Encoding aborted: source file does not appear to be a valid video file "
             "(no readable audio/video streams found)."
         )
+    if _MP4_ONLY and not info_video.get("has_stream_video", False):
+        raise EncodingValidationError("MP4-only encoding requires a video stream.")
 
 
 def _validate_working_duration(working_duration: float) -> None:

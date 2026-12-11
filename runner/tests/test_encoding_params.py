@@ -2,6 +2,7 @@
 
 import importlib
 import importlib.util
+import json
 import shlex
 import sys
 from pathlib import Path
@@ -67,6 +68,7 @@ def test_build_script_arguments_includes_cut_dressing_and_video_identification()
 
     params = {
         "rendition": '{"360": {"resolution": "640x360", "encode_mp4": true}}',
+        "mp4_only": False,
         "cut": '{"start": "00:00:05", "end": "00:00:10", "initial_duration": "00:01:00"}',
         "dressing": '{"watermark": "https://example.org/wm.png", "watermark_position_orig": "top_right", "watermark_opacity": "100"}',
         "video_id": "12345",
@@ -81,6 +83,7 @@ def test_build_script_arguments_includes_cut_dressing_and_video_identification()
         work_dir="output",
     )
 
+    assert "--mp4-only" not in args
     assert "--cut" in args
     assert "--dressing" in args
     assert "--video-id" in args
@@ -141,6 +144,84 @@ def test_encoding_script_parser_accepts_video_identification_flags():
     assert args.video_id == "vid-001"
     assert args.video_slug == "sample-video"
     assert args.video_title == "Sample Video"
+
+
+@pytest.mark.parametrize(
+    ("rendition", "height", "video_bitrate", "audio_bitrate"),
+    [
+        (None, 1080, "3000k", "192k"),
+        ({"720": {"resolution": "1280x720", "encode_mp4": True}}, 720, "1333k", "128k"),
+        (
+            '{"720":{"resolution":"1280x720","video_bitrate":"2500k","encode_mp4":true}}',
+            720,
+            "2500k",
+            "128k",
+        ),
+        ('{"720":{"resolution":"1280x720","encode_mp4":false}}', 1080, "3000k", "192k"),
+        (
+            '{"360":{"encode_mp4":true,"resolution":"640x360"},'
+            '"720":{"encode_mp4":true,"resolution":"1280x720"}}',
+            1080,
+            "3000k",
+            "192k",
+        ),
+        ("--invalid", 1080, "3000k", "192k"),
+    ],
+)
+def test_mp4_only_encodes_and_validates_one_rendition(
+    tmp_path, monkeypatch, rendition, height, video_bitrate, audio_bitrate
+):
+    """Use exactly one MP4 rendition even when the source is smaller or the profile is invalid."""
+    enc = _load_encoding_script_module()
+    monkeypatch.setattr(enc, "_MP4_ONLY", False)
+    monkeypatch.setattr(enc, "_RENDITION_CONFIG", enc._RENDITION_CONFIG)
+    handler = VideoEncodingHandler()
+    parameters = {"mp4_only": True}
+    if rendition is not None:
+        parameters["rendition"] = rendition
+    assert handler.validate_parameters(parameters)
+    args = _load_encoding_args_module().parse_args(
+        handler._build_script_arguments(parameters, str(tmp_path), "input.mp4", "output")
+    )
+    args.encoding_type = "CPU"
+    enc._apply_cli_config(args)
+    output = tmp_path / "output" / f"{height}p_input.mp4"
+
+    def fake_launch(command, encoder, output_format):
+        assert (encoder, output_format) == ("cpu", "mp4")
+        tokens = shlex.split(command)
+        assert tokens[-1] == str(output)
+        assert tokens[tokens.index("-b:v") + 1] == video_bitrate
+        assert tokens[tokens.index("-b:a") + 1] == audio_bitrate
+        output.write_bytes(b"mp4")
+        return True, ""
+
+    probe = Mock(return_value=({"video": [2.0], "audio": [2.0]}, ""))
+    launch = Mock(side_effect=fake_launch)
+    monkeypatch.setattr(enc, "launch_cmd", launch)
+    monkeypatch.setattr(enc, "_choose_h264_encoder", lambda: ("libx264", ""))
+    monkeypatch.setattr(enc.ffmpeg_runtime_utils, "probe_stream_durations", probe)
+    monkeypatch.setattr(enc, "generate_overview", Mock(side_effect=AssertionError))
+
+    info = {
+        "height": 360,
+        "duration": 2.0,
+        "has_stream_video": True,
+        "has_stream_audio": True,
+        "has_stream_thumbnail": True,
+    }
+    assert enc.launch_encode(info, "input.mp4")
+    assert launch.call_count == probe.call_count == 1
+    assert probe.call_args.args == (str(output),)
+    metadata = json.loads((output.parent / "info_video.json").read_text())
+    assert len(metadata["encode_video"]) == 1
+    assert metadata["encode_video"][0]["filename"] == output.name
+
+    info["has_stream_video"] = False
+    with pytest.raises(enc.EncodingValidationError, match="requires a video stream"):
+        enc._validate_source_media_info(info)
+    assert not enc.launch_encode(info, "input.mp4")
+    assert launch.call_count == 1
 
 
 def test_apply_dressing_watermark_only_switches_input(tmp_path):
